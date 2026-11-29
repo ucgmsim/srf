@@ -237,15 +237,14 @@ impl PointStream {
     ) -> Result<()> {
         let points = metadata.points().ok_or(WriteError::RaggedMetadata)?;
         check_slip(slipt1, points)?;
+        let expected = self.expected();
+        if self.written + points > expected {
+            return Err(WriteError::TooMany { expected });
+        }
         let mut buffer = [0u8; BUFFER_SIZE];
         for (point, (values, columns)) in metadata.iter().zip(slipt1.rows()) {
             let samples = pulse(self.written, values, columns)?;
             while self.left == 0 {
-                if self.plane == self.counts.len() {
-                    return Err(WriteError::TooMany {
-                        expected: self.expected(),
-                    });
-                }
                 self.open_plane(writer, &mut buffer)?;
             }
             write_point(writer, &point.base, &mut buffer)?;
@@ -601,6 +600,26 @@ POINTS 1\n\
         let mut stream = PointStream::new(&srf.planes[..1]);
         let error = stream.write(&mut Vec::new(), &view, &csr).unwrap_err();
         assert!(matches!(error, WriteError::TooMany { expected: 1 }));
+    }
+
+    #[test]
+    fn a_batch_straddling_the_end_is_refused_before_a_byte_is_written() {
+        let srf = parse(SRF_V2_TWO_PLANES);
+        let metadata = v2(&srf);
+        let mut out = Vec::new();
+        let mut stream = PointStream::new(&srf.planes[..1]);
+        let (view, csr) = chunk(metadata, &srf.slipt1, 0, 2);
+        let error = stream.write(&mut out, &view, &csr).unwrap_err();
+        assert!(matches!(error, WriteError::TooMany { expected: 1 }));
+        assert_eq!(out, Vec::<u8>::new());
+        assert_eq!(stream.written, 0);
+        assert!(matches!(
+            stream.finish(&mut Vec::new()),
+            Err(WriteError::TooFew {
+                written: 0,
+                expected: 1
+            })
+        ));
     }
 
     #[test]
