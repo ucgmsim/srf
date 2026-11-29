@@ -177,8 +177,8 @@ pub struct PySrfWriter {
 impl PySrfWriter {
     /// # Errors
     ///
-    /// If a comment can't be one line of the header, or creating or writing the file
-    /// fails.
+    /// If a comment can't be one line of the header, the planes declare more points
+    /// than a `usize` holds, or creating or writing the file fails.
     #[new]
     #[pyo3(signature = (file_path, planes, comments = Vec::new()))]
     fn new(
@@ -189,6 +189,8 @@ impl PySrfWriter {
     ) -> PyResult<Self> {
         // Checked before the file exists. A refused comment doesn't create one.
         srf_writer::check_comments(&comments).or_else(marshall_srf_error)?;
+        // So is the planes' point count. A plane too big to count doesn't create one.
+        let stream = PointStream::new(&planes).or_else(marshall_write_error)?;
         let writer = py.detach(|| {
             let file = File::create(file_path).or_else(marshall_os_error)?;
             let mut writer = BufWriter::with_capacity(WRITE_BUFFER_CAPACITY, file);
@@ -198,7 +200,7 @@ impl PySrfWriter {
         })?;
         Ok(Self {
             writer: Some(writer),
-            stream: PointStream::new(&planes),
+            stream,
         })
     }
 
