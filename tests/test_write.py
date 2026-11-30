@@ -212,3 +212,17 @@ def test_a_comment_that_is_not_one_short_line_is_refused(
     with pytest.raises(srf.SrfError, match=message):
         srf.Writer(path, darfield_v2[1].planes, comments=["fine", comment])
     assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    ("nstk", "ndip"),
+    [(2**32, 2**32), (2**63 + 1, 2)],
+)
+def test_a_plane_whose_point_count_overflows_is_refused(
+    darfield_v2, tmp_path, nstk, ndip
+):
+    plane = dataclasses.replace(darfield_v2[1].planes[0], nstk=nstk, ndip=ndip)
+    path = tmp_path / "overflow.srf"
+    with pytest.raises(srf.SrfError, match="more points than the writer can count"):
+        srf.Writer(path, [plane])
+    assert not path.exists()

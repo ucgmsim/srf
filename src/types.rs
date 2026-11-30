@@ -41,8 +41,9 @@ mod plane {
 pub use plane::SrfPlane;
 
 impl SrfPlane {
-    pub fn points(&self) -> usize {
-        self.nstk * self.ndip
+    /// The points the plane declares, or `None` if `nstk * ndip` overflows.
+    pub fn points(&self) -> Option<usize> {
+        self.nstk.checked_mul(self.ndip)
     }
 }
 
