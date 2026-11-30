@@ -32,6 +32,8 @@ pub enum WriteError {
          comment line"
     )]
     CommentLength { index: usize, bytes: usize },
+    #[error("PLANE headers declare more points than the writer can count")]
+    PointCountOverflow,
 }
 
 /// The longest comment the writer takes, in bytes.
@@ -44,6 +46,20 @@ pub enum WriteError {
 pub const MAX_COMMENT_BYTES: usize = 8188;
 
 type Result<T> = std::result::Result<T, WriteError>;
+
+/// The points each of `planes` declares, refusing a count, or a total, that
+/// overflows.
+fn plane_points(planes: &[SrfPlane]) -> Result<Vec<usize>> {
+    let counts = planes
+        .iter()
+        .map(|plane| plane.points().ok_or(WriteError::PointCountOverflow))
+        .collect::<Result<Vec<_>>>()?;
+    counts
+        .iter()
+        .try_fold(0usize, |total, &count| total.checked_add(count))
+        .ok_or(WriteError::PointCountOverflow)?;
+    Ok(counts)
+}
 
 /// Refuse a slip-rate matrix that doesn't have one well-formed row per point.
 ///
@@ -198,14 +214,17 @@ pub struct PointStream {
 }
 
 impl PointStream {
-    #[must_use]
-    pub fn new(planes: &[SrfPlane]) -> Self {
-        Self {
-            counts: planes.iter().map(SrfPlane::points).collect(),
+    /// # Errors
+    ///
+    /// [`WriteError::PointCountOverflow`] if the points the planes declare, or
+    /// their total, overflow a `usize`.
+    pub fn new(planes: &[SrfPlane]) -> Result<Self> {
+        Ok(Self {
+            counts: plane_points(planes)?,
             plane: 0,
             left: 0,
             written: 0,
-        }
+        })
     }
 
     fn expected(&self) -> usize {
@@ -291,7 +310,7 @@ fn write_srf_points_v2<W: Write, S: AsRef<[f32]>, R: AsRef<[usize]>, D: AsRef<[f
     metadata: &SrfMetadataV2<S>,
     slipt1: &CsrMatrix<R, D>,
 ) -> Result<()> {
-    let mut stream = PointStream::new(planes);
+    let mut stream = PointStream::new(planes)?;
     stream.write(writer, metadata, slipt1)?;
     stream.finish(writer)?;
     Ok(())
@@ -384,8 +403,8 @@ fn write_version<W: Write, S>(
 ///
 /// # Errors
 ///
-/// If the metadata columns differ in length, the plane headers declare a different
-/// number of points, the matrix doesn't have one well-formed row per point, a comment
+/// If the metadata columns differ in length, the plane headers declare more points
+/// than a `usize` holds or a different number of points, the matrix doesn't have one well-formed row per point, a comment
 /// can't be one line of the header, or writing fails.
 pub fn write_srf<W: Write, S: AsRef<[f32]>, R: AsRef<[usize]>>(
     writer: &mut W,
@@ -396,7 +415,7 @@ pub fn write_srf<W: Write, S: AsRef<[f32]>, R: AsRef<[usize]>>(
         SrfMetadataVersioned::V2(metadata) => metadata.points(),
     }
     .ok_or(WriteError::RaggedMetadata)?;
-    let expected = srf_file.planes.iter().map(SrfPlane::points).sum();
+    let expected = plane_points(&srf_file.planes)?.into_iter().sum();
     if expected != points {
         return Err(WriteError::PlanePoints { expected, points });
     }
@@ -582,7 +601,7 @@ POINTS 1\n\
         let metadata = v2(&srf);
         let mut streamed = Vec::new();
         write_header_v2(&mut streamed, &srf.comments, &srf.planes).unwrap();
-        let mut stream = PointStream::new(&srf.planes);
+        let mut stream = PointStream::new(&srf.planes).unwrap();
         // An empty chunk, then one point, then the other: the plane boundary falls
         // between chunks rather than inside one.
         for (start, stop) in [(0, 0), (0, 1), (1, 2)] {
@@ -598,9 +617,36 @@ POINTS 1\n\
         let srf = parse(SRF_V2_TWO_PLANES);
         let metadata = v2(&srf);
         let (view, csr) = chunk(metadata, &srf.slipt1, 0, 2);
-        let mut stream = PointStream::new(&srf.planes[..1]);
+        let mut stream = PointStream::new(&srf.planes[..1]).unwrap();
         let error = stream.write(&mut Vec::new(), &view, &csr).unwrap_err();
         assert!(matches!(error, WriteError::TooMany { expected: 1 }));
+    }
+
+    #[test]
+    fn planes_whose_point_count_overflows_are_refused() {
+        let mut srf = parse(SRF_V2_TWO_PLANES);
+        // Unchecked, 2^63 + 1 points times 2 wraps to the 2 points the file has.
+        srf.planes[0].nstk = (1 << 63) + 1;
+        srf.planes[0].ndip = 2;
+        srf.planes.truncate(1);
+        let mut out = Vec::new();
+        let error = write_srf(&mut out, &srf).unwrap_err();
+        assert!(matches!(error, WriteError::PointCountOverflow));
+        assert_eq!(out, b"");
+        assert!(matches!(
+            PointStream::new(&srf.planes),
+            Err(WriteError::PointCountOverflow)
+        ));
+        // Each plane fits, but their total doesn't.
+        let mut planes = parse(SRF_V2_TWO_PLANES).planes;
+        for plane in &mut planes {
+            plane.nstk = 1 << 31;
+            plane.ndip = 1 << 32;
+        }
+        assert!(matches!(
+            PointStream::new(&planes),
+            Err(WriteError::PointCountOverflow)
+        ));
     }
 
     #[test]
@@ -608,7 +654,7 @@ POINTS 1\n\
         let srf = parse(SRF_V2_TWO_PLANES);
         let metadata = v2(&srf);
         let (view, csr) = chunk(metadata, &srf.slipt1, 0, 1);
-        let mut stream = PointStream::new(&srf.planes);
+        let mut stream = PointStream::new(&srf.planes).unwrap();
         stream.write(&mut Vec::new(), &view, &csr).unwrap();
         let mut tail = Vec::new();
         let error = stream.finish(&mut tail).unwrap_err();
