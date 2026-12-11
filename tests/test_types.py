@@ -463,3 +463,39 @@ def test_taking_a_row_by_a_scalar_names_the_rule():
         IndexError, match=r"^Rows are taken with a slice, a mask or a list of rows$"
     ):
         ragged()[0]
+
+
+@pytest.mark.parametrize(
+    "offsets",
+    [
+        # 2**63 is negative as an int64, so the step up to it already looks like a
+        # step back.
+        [0, 2**63, 0],
+        [0, 2**64 - 1, 0],
+        # Every offset at least 2**63, so each is negative as an int64.
+        [0, 2**64 - 2, 2**64 - 1, 2**63, 0],
+    ],
+)
+def test_a_slip_rate_refuses_offsets_past_the_signed_range(offsets):
+    with pytest.raises(srf.SrfError, match=r"^offsets must start at 0, never decrease"):
+        srf.SlipRate(
+            offsets=np.array(offsets, dtype=np.uintp),
+            values=np.empty(0, dtype=np.float32),
+        )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="https://github.com/ucgmsim/srf/issues/19: int64 differences wrap",
+)
+def test_a_slip_rate_refuses_offsets_that_decrease_after_wrapping():
+    # As int64 these are [0, 2**63 - 1, -2**63 + 5, 0]. Their differences overflow to
+    # [2**63 - 1, 6, 2**63 - 5], none negative, yet the offsets fall from 2**63 + 5
+    # back to 0.
+    offsets = np.array([0, 2**63 - 1, 2**63 + 5, 0], dtype=np.uintp)
+    try:
+        srf.SlipRate(offsets=offsets, values=np.empty(0, dtype=np.float32))
+    except srf.SrfError:
+        return
+    raise AssertionError("decreasing offsets were accepted")
