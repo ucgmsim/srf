@@ -245,7 +245,7 @@ class SlipRate:
         if (
             offsets.size == 0
             or offsets[0] != 0
-            or np.any(np.diff(offsets.astype(np.int64)) < 0)
+            or np.any(offsets[1:] < offsets[:-1])
             or offsets[-1] != values.size
         ):
             raise SrfError(
