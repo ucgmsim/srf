@@ -184,7 +184,8 @@ class Writer:
     Raises
     ------
     SrfError
-        If a comment can't be one line of the header. The file isn't created.
+        If a comment can't be one line of the header, or the planes declare more
+        points than the writer can count. The file isn't created.
     OSError
         If creating the file or writing the header fails.
     """
