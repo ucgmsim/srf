@@ -104,6 +104,18 @@ def test_a_stream_refuses_points_the_planes_do_not_declare(darfield_v2, tmp_path
         writer.write(srf_file.points, srf_file.slip_rate)
 
 
+def test_a_batch_straddling_the_end_writes_none_of_its_points(tmp_path):
+    original = srf.read(SRF_DIR / "point_source_v2.srf")
+    assert len(original.points) == 2
+    path = tmp_path / "straddle.srf"
+    writer = srf.Writer(path, original.planes)
+    writer.write(original.points[:1], original.slip_rate[:1])
+    with pytest.raises(srf.SrfError, match="exceed the"):
+        writer.write(original.points[:2], original.slip_rate[:2])
+    with pytest.raises(srf.SrfError, match=r"Points written \(1\)"):
+        writer.close()
+
+
 def test_a_stream_refuses_to_close_short(darfield_v2, tmp_path):
     _, srf_file = darfield_v2
     writer = srf.Writer(tmp_path / "short.srf", srf_file.planes)
