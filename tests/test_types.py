@@ -465,6 +465,25 @@ def test_taking_a_row_by_a_scalar_names_the_rule():
         ragged()[0]
 
 
+@pytest.mark.parametrize(
+    "offsets",
+    [
+        # 2**63 is negative as an int64, so the step up to it already looks like a
+        # step back.
+        [0, 2**63, 0],
+        [0, 2**64 - 1, 0],
+        # Every offset at least 2**63, so each is negative as an int64.
+        [0, 2**64 - 2, 2**64 - 1, 2**63, 0],
+    ],
+)
+def test_a_slip_rate_refuses_offsets_past_the_signed_range(offsets):
+    with pytest.raises(srf.SrfError, match=r"^offsets must start at 0, never decrease"):
+        srf.SlipRate(
+            offsets=np.array(offsets, dtype=np.uintp),
+            values=np.empty(0, dtype=np.float32),
+        )
+
+
 def test_a_slip_rate_refuses_offsets_that_decrease_past_the_signed_range():
     # As int64 these are [0, 2**63 - 1, -2**63 + 5, 0], and their differences
     # overflow to [2**63 - 1, 6, 2**63 - 5], none negative. The offsets still fall
