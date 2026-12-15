@@ -463,3 +463,14 @@ def test_taking_a_row_by_a_scalar_names_the_rule():
         IndexError, match=r"^Rows are taken with a slice, a mask or a list of rows$"
     ):
         ragged()[0]
+
+
+def test_a_slip_rate_refuses_offsets_that_decrease_past_the_signed_range():
+    # As int64 these are [0, 2**63 - 1, -2**63 + 5, 0], and their differences
+    # overflow to [2**63 - 1, 6, 2**63 - 5], none negative. The offsets still fall
+    # from 2**63 + 5 back to 0.
+    with pytest.raises(srf.SrfError, match=r"^offsets must start at 0, never decrease"):
+        srf.SlipRate(
+            offsets=np.array([0, 2**63 - 1, 2**63 + 5, 0], dtype=np.uintp),
+            values=np.empty(0, dtype=np.float32),
+        )
