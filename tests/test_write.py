@@ -84,6 +84,29 @@ def test_skipped_columns_are_written_as_zeros(tmp_path):
     assert reread.pulse(1).tolist() == [1.0, 0.0, 6.0]
 
 
+def test_a_stream_writes_skipped_columns_as_zeros(tmp_path):
+    """The streaming writer zero-fills a sparse row as the whole-file writer does."""
+    original = srf.read(SRF_DIR / "point_source_v2.srf")
+    sparse = dataclasses.replace(
+        original,
+        slip_rate=srf.SlipRate(
+            offsets=np.array([0, 1, 3]),
+            values=np.array([5.0, 1.0, 6.0]),
+            columns=np.array([1, 0, 2]),
+        ),
+    )
+    whole = tmp_path / "whole.srf"
+    srf.write(whole, sparse)
+    streamed = tmp_path / "streamed.srf"
+    with srf.Writer(streamed, sparse.planes) as writer:
+        for i in range(len(sparse.points)):
+            writer.write(sparse.points[i : i + 1], sparse.slip_rate[i : i + 1])
+    assert streamed.read_bytes() == whole.read_bytes()
+    reread = srf.read(streamed).slip_rate
+    assert reread.pulse(0).tolist() == [0.0, 5.0]
+    assert reread.pulse(1).tolist() == [1.0, 0.0, 6.0]
+
+
 def test_a_stream_in_any_runs_writes_the_same_file(darfield_v2, tmp_path):
     path, srf_file = darfield_v2
     count = len(srf_file.points)
