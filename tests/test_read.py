@@ -327,3 +327,20 @@ def test_a_point_count_that_overflows_is_refused(version):
     # 2**32 * 2**32 wrapped to 0 points. The parser then accepted POINTS 0.
     with pytest.raises(srf.SrfError, match="more points than"):
         srf.read(huge_header(version, 2**32, 2**32, 0))
+
+
+@pytest.mark.parametrize(
+    ("good", "bad"),
+    [
+        (b"30.0 1.5 1 0.0", b"30.0 1.5 1.0 0.0"),
+        (b"0.0 0.0 1 1 4.0", b"0.0 0.0 1.0 1 4.0"),
+    ],
+    ids=["nt1", "nstk"],
+)
+def test_an_integer_written_as_a_float_is_refused(good, bad):
+    # The parser read "1.0" as 1, then read the ".0" left behind as the next
+    # field, shifting every later field one place and silently corrupting the pulse.
+    data = huge_header("2.0", 1, 1, 1)
+    assert good in data
+    with pytest.raises(srf.SrfError, match='expected a number, found "1.0"'):
+        srf.read(data.replace(good, bad))

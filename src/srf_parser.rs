@@ -138,6 +138,9 @@ fn refuse<'a, T>(error: SrfParseError) -> Parsed<'a, T> {
 }
 
 /// One number, after any whitespace, read by `lexical_core` straight off the stream.
+///
+/// The number must run to whitespace or the end of input, so an integer field
+/// written as `3.0` is refused rather than read as `3`, leaving `.0` for the next.
 #[expect(
     clippy::inline_always,
     reason = "measured: without it a 234 MiB file parses at 323 MiB/s, with it 346"
@@ -146,8 +149,10 @@ fn refuse<'a, T>(error: SrfParseError) -> Parsed<'a, T> {
 fn number<T: lexical_core::FromLexical>(input: &[u8]) -> Parsed<'_, T> {
     let input = input.trim_ascii_start();
     match lexical_core::parse_partial(input) {
-        Ok((value, read)) => Ok((&input[read..], value)),
-        Err(_) => Err(nom::Err::Error(Fault::Syntax {
+        Ok((value, read)) if input.get(read).is_none_or(u8::is_ascii_whitespace) => {
+            Ok((&input[read..], value))
+        }
+        _ => Err(nom::Err::Error(Fault::Syntax {
             at: input,
             expected: "a number",
         })),
